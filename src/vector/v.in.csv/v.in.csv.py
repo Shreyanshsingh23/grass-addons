@@ -122,15 +122,30 @@ def get_header_from_csv(input_filename, separator):
     return fieldnames
 
 
+def unique_name(name, taken):
+    """Add a number to *name* if it is already in *taken*
+
+    The comparison ignores case because SQL column names are case-insensitive.
+    """
+    taken = {item.lower() for item in taken}
+    candidate = name
+    number = 1
+    while candidate.lower() in taken:
+        candidate = "{name}_{number}".format(**locals())
+        number += 1
+    return candidate
+
+
 def names_to_sql_columns(names, float_names, int_names):
     """Convert list of names to SQL column definition
 
     Creates definition of columns for an SQL statement.
-    Non-compliant names are fixed.
-    The original names are assumed to be unique.
+    Non-compliant names are fixed and duplicate names are renamed.
+    The name cat is taken by the category column which v.in.ascii adds.
     """
     sql_columns = []
     bad_name_prefix = "col_"
+    taken = ["cat"]
 
     for name in names:
         if name in float_names:
@@ -142,6 +157,8 @@ def names_to_sql_columns(names, float_names, int_names):
         # Catch and fix SQL non-compliant names.
         old_name = name
         name = make_name_sql_compliant(name, fallback_prefix=bad_name_prefix)
+        name = unique_name(name, taken)
+        taken.append(name)
         if name != old_name:
             gs.verbose(_("Renaming <{old_name}> to <{name}>").format(**locals()))
         sql_columns.append((name, sql_type))
@@ -196,15 +213,19 @@ def main():
     assert limit is None or limit >= 1, "Check limit option definition"
 
     fieldnames = get_header_from_csv(input_filename, separator)
-    if "X" not in fieldnames and "Y" not in fieldnames:
-        # If there is X and Y, we will replace is content.
-        fieldnames.extend(["X", "Y"])
-        float_names.extend(["X", "Y"])
-        y_index = len(fieldnames)  # One-based index in v.in.ascii
-        x_index = y_index - 1
+    if "X" in fieldnames and "Y" in fieldnames:
+        # If there is X and Y, we will replace their content.
+        x_name = "X"
+        y_name = "Y"
     else:
-        y_index = fieldnames.index("Y") + 1
-        x_index = fieldnames.index("X") + 1
+        # Add new columns, avoiding names already in the file such as x or y.
+        x_name = unique_name("X", fieldnames)
+        y_name = unique_name("Y", fieldnames)
+        fieldnames.extend([x_name, y_name])
+        float_names.extend([x_name, y_name])
+    # One-based index in v.in.ascii
+    x_index = fieldnames.index(x_name) + 1
+    y_index = fieldnames.index(y_name) + 1
 
     tmp_file = get_tmp_file_name()
 
@@ -224,8 +245,8 @@ def main():
             lon = float(row[lon_name])
             lat = float(row[lat_name])
             x, y = transformer.transform(lon, lat)
-            row["X"] = x
-            row["Y"] = y
+            row[x_name] = x
+            row[y_name] = y
             writer.writerow(row)
 
     sql_columns = names_to_sql_columns(fieldnames, float_names, integer_names)
